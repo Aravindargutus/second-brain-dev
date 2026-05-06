@@ -221,15 +221,16 @@ describe('login + session + CSRF', () => {
       .set('Cookie', cookieHeader)
       .send({})
       .expect(403);
-    // With CSRF — accepted (rotation will succeed because tokenId is in user)
+    // With CSRF — still rejected because rotate is PAT-only self-rotation.
     const minted = users.listTokens(login.body.userId)[0];
     const res = await request(app)
       .post('/api/auth/rotate')
       .set('Cookie', cookieHeader)
       .set('X-CSRF-Token', login.body.csrfToken)
       .send({ tokenId: minted.id })
-      .expect(201);
-    expect(res.body.pat).toBeTruthy();
+      .expect(400);
+    expect(res.body.error).toBe('no-token-context');
+    expect(await users.verifyPat(pat)).not.toBeNull();
   });
 
   it('logout invalidates the session', async () => {
@@ -262,6 +263,25 @@ describe('rotate', () => {
     expect(res.body.pat).not.toBe(old.pat);
     expect(await users.verifyPat(old.pat)).toBeNull();
     expect(await users.verifyPat(res.body.pat)).not.toBeNull();
+  });
+
+  it('ignores caller-supplied tokenId and only rotates the bearer PAT', async () => {
+    const u = users.createUser({ id: generateUserId(), email: 'self@b.test', role: 'member' });
+    users.addNamespaceMembership({ userId: u.id, namespace: 'ns', role: 'member' });
+    const bearer = await users.mintPat({ userId: u.id, scopes: ['hook:read'], namespace: 'ns' });
+    const other = await users.mintPat({ userId: u.id, scopes: ['admin'], namespace: 'ns' });
+
+    const res = await request(app)
+      .post('/api/auth/rotate')
+      .set('Authorization', `Bearer ${bearer.pat}`)
+      .send({ tokenId: other.tokenId })
+      .expect(201);
+
+    expect(await users.verifyPat(bearer.pat)).toBeNull();
+    expect(await users.verifyPat(other.pat)).not.toBeNull();
+
+    const replacement = users.getTokenById(res.body.tokenId);
+    expect(replacement?.record.scopes).toEqual(['hook:read']);
   });
 });
 

@@ -6,14 +6,11 @@
  * subsequent CLI/hook calls pick up the new token transparently.
  *
  *   brain auth rotate                     # rotate whatever the resolver chose
- *   brain auth rotate --slot hook         # force-rotate the hook slot
- *   brain auth rotate --slot cli          # force-rotate the cli slot
- *   brain auth rotate --slot default      # force-rotate the default slot
  *
  * Behavior:
  *   - Resolves the current bearer token via `resolve-token.ts`. Honors the
- *     hook > default > cli priority order; the resolved slot becomes the
- *     update target unless `--slot` overrides it.
+ *     hook > default > cli priority order; the resolved slot is the only
+ *     local pointer updated.
  *   - Emits a one-line message naming the slot that fired so a user running
  *     `rotate` inside a hook session knows which token rotated.
  *   - For env-token rotation (`source === 'env'`): the mint succeeds but the
@@ -64,8 +61,6 @@ const SLOT_FIELDS: Record<CredentialsSlot, keyof CredentialsRecord> = {
 };
 
 export interface AuthRotateOptions {
-  /** Override which slot to rotate. Default: whichever slot the resolver chose. */
-  slot?: CredentialsSlot;
   /** Override server URL (tests / one-off overrides). */
   serverUrl?: string;
   /** Override fetch (tests). */
@@ -76,7 +71,7 @@ export interface AuthRotateOptions {
   host?: string;
   /** Stream destination (tests). */
   stdout?: { write(s: string): void };
-  /** Stream destination for warning messages (tests). */
+  /** Stream destination for note messages (tests). */
   stderr?: { write(s: string): void };
 }
 
@@ -104,10 +99,6 @@ function hostFromUrl(url: string, fallback: string): string {
   } catch {
     return fallback;
   }
-}
-
-export function isCredentialsSlot(value: unknown): value is CredentialsSlot {
-  return typeof value === 'string' && (SLOT_VALUES as readonly string[]).includes(value);
 }
 
 async function fetchWithError(
@@ -229,21 +220,8 @@ export async function runAuthRotate(opts: AuthRotateOptions = {}): Promise<AuthR
     );
   }
 
-  // Override-slot semantics: the user can ask to rotate a slot OTHER than
-  // the one the resolver chose. We still mint via the resolver's bearer
-  // token (only that token is currently authenticated), but we update the
-  // OVERRIDE slot's pointer locally — useful when the resolver picks `hook`
-  // but the user wants the `cli` pointer refreshed.
-  const targetSlot: CredentialsSlot = opts.slot ?? resolved.slot;
-  if (targetSlot !== resolved.slot) {
-    stderr.write(
-      `note: --slot=${targetSlot} overrides resolver slot=${resolved.slot}; updating ${targetSlot}TokenId pointer.\n`,
-    );
-  } else {
-    stderr.write(
-      `note: rotating slot '${resolved.slot}' (the resolver fired this slot — re-run with --slot=<other> to update a different pointer).\n`,
-    );
-  }
+  const targetSlot: CredentialsSlot = resolved.slot;
+  stderr.write(`note: rotating resolved slot '${targetSlot}'.\n`);
 
   // Confirm the credentials record exists before we touch the keychain;
   // otherwise we'd write a NEW keychain entry for a host with no pointer
@@ -255,11 +233,9 @@ export async function runAuthRotate(opts: AuthRotateOptions = {}): Promise<AuthR
     );
   }
 
-  // Determine which OLD tokenId to revoke from the keychain. When --slot
-  // overrides, we delete the override slot's previous pointer (if it
-  // exists), not the resolver's. The resolver's keychain entry stays put
-  // unless it was the same id — `revokeToken` server-side already handles
-  // the no-longer-valid case.
+  // Determine which OLD tokenId to remove from the keychain. This must be
+  // the resolved slot's token id, because the server only rotates the bearer
+  // PAT used for this request.
   const slotField = SLOT_FIELDS[targetSlot];
   const slotValue = existing[slotField];
   const oldSlotTokenId = typeof slotValue === 'string' && slotValue.length > 0 ? slotValue : null;

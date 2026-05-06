@@ -6,7 +6,7 @@
  *   POST /api/auth/login         { email, pat }    → { csrfToken, userId, email }   (sets cookie)
  *   POST /api/auth/logout                          → 204                            (cookie-authed)
  *   GET  /api/auth/whoami                          → { userId, email, role, namespace, csrfToken? }
- *   POST /api/auth/rotate        { tokenId? }      → { pat, tokenId, expiresAt }
+ *   POST /api/auth/rotate                          → { pat, tokenId, expiresAt }
  *
  * Notes:
  * - `redeem-invite` and `login` are publicly accessible (excluded from
@@ -26,7 +26,6 @@ const PAT_TTL_MS = 90 * 24 * 60 * 60 * 1000;    // 90 days
 
 const RedeemInviteSchema = z.object({ invite: z.string().min(8) });
 const LoginSchema = z.object({ email: z.email(), pat: z.string().min(1) });
-const RotateSchema = z.object({ tokenId: z.string().optional() });
 
 export interface AuthRoutesOptions {
   users: UsersService;
@@ -226,8 +225,7 @@ export function authRoutes(options: AuthRoutesOptions): Router {
         res.status(401).json({ error: 'unauthorized' });
         return;
       }
-      const body = RotateSchema.parse(req.body ?? {});
-      const targetTokenId = body.tokenId ?? req.user.tokenId;
+      const targetTokenId = req.user.tokenId;
       if (!targetTokenId) {
         res.status(400).json({ error: 'no-token-context' });
         return;

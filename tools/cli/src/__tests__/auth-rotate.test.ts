@@ -176,6 +176,7 @@ describe('runAuthRotate — keychain rotation', () => {
     // Server saw the OLD hook PAT as bearer.
     expect(captured!.auth).toBe('Bearer sbp_hook');
     expect(captured!.url).toBe('http://server.test/api/auth/rotate');
+    expect(captured!.body).toBe('{}');
 
     // Credentials: ONLY hookTokenId changed; default + cli untouched.
     const creds = readCredentials('server.test', tmp);
@@ -192,7 +193,7 @@ describe('runAuthRotate — keychain rotation', () => {
     expect(store.get('pat:server.test:cliaaaaa')).toBe('sbp_cli');
   });
 
-  it('emits a slot-warning message naming the slot that fired (hook session UX)', async () => {
+  it('emits a note naming the resolved slot that rotated (hook session UX)', async () => {
     writeCredentials(
       'server.test',
       baseRecord({
@@ -223,7 +224,7 @@ describe('runAuthRotate — keychain rotation', () => {
       stderr: sinkStderr,
     });
 
-    expect(stderrBuf).toContain("rotating slot 'hook'");
+    expect(stderrBuf).toContain("rotating resolved slot 'hook'");
     expect(stdoutBuf).toContain("rotated PAT for slot 'hook'");
   });
 
@@ -253,60 +254,6 @@ describe('runAuthRotate — keychain rotation', () => {
         stderr: sinkStderr,
       }),
     ).rejects.toThrow(/brain init client --refresh/);
-  });
-
-  it('--slot=cli overrides the resolver-chosen slot (hook) and updates only cli', async () => {
-    writeCredentials(
-      'server.test',
-      baseRecord({
-        hookTokenId: 'hookaaaa',
-        defaultTokenId: 'defaulta',
-        cliTokenId: 'cliaaaaa',
-      }),
-      tmp,
-    );
-    store.set('pat:server.test:hookaaaa', 'sbp_hook');
-    store.set('pat:server.test:defaulta', 'sbp_default');
-    store.set('pat:server.test:cliaaaaa', 'sbp_cli');
-
-    const fetchImpl = makeFakeFetch(async () =>
-      new Response(
-        JSON.stringify({
-          pat: 'sbp_new_cli',
-          tokenId: 'newcliiid',
-          expiresAt: '2026-09-01T00:00:00.000Z',
-        }),
-        { status: 201 },
-      ),
-    );
-
-    const outcome = await runAuthRotate({
-      slot: 'cli',
-      fetchImpl,
-      homeDir: tmp,
-      host: 'server.test',
-      stdout: sinkStdout,
-      stderr: sinkStderr,
-    });
-
-    expect(outcome.kind).toBe('keychain');
-    if (outcome.kind === 'keychain') {
-      expect(outcome.slot).toBe('cli');
-      expect(outcome.oldTokenId).toBe('cliaaaaa');
-    }
-
-    const creds = readCredentials('server.test', tmp);
-    expect(creds).not.toBeNull();
-    // CLI slot updated; hook + default unchanged.
-    expect(creds!.cliTokenId).toBe('newcliiid');
-    expect(creds!.hookTokenId).toBe('hookaaaa');
-    expect(creds!.defaultTokenId).toBe('defaulta');
-
-    // Keychain: new cli entry; old cli entry deleted; hook entry untouched.
-    expect(store.get('pat:server.test:newcliiid')).toBe('sbp_new_cli');
-    expect(store.get('pat:server.test:cliaaaaa')).toBeUndefined();
-    expect(store.get('pat:server.test:hookaaaa')).toBe('sbp_hook');
-    expect(stderrBuf).toContain('--slot=cli overrides resolver slot=hook');
   });
 
   it('preserves a shared old keychain entry when another slot still references it', async () => {
